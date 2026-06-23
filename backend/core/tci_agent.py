@@ -23,11 +23,11 @@ from decimal import Decimal
 from strands import Agent, tool
 from strands.models.bedrock import BedrockModel
 
-from underwriting_engine import calculate_risk_score
-from database import save_customer, save_buyer, add_policy_to_customer, generate_policy_id
-from config import NOVA_LITE_MODEL_ID, AWS_REGION
-from models import BusinessInfo, BuyerInfo, FinancialData, validate_model
-from document_extractor import process_uploaded_document
+from backend.core.underwriting_engine import calculate_risk_score
+from backend.core.database import save_customer, save_buyer, add_policy_to_customer, generate_policy_id
+from backend.core.config import NOVA_LITE_MODEL_ID, AWS_REGION
+from backend.core.models import BusinessInfo, BuyerInfo, FinancialData, validate_model
+from backend.core.document_extractor import process_uploaded_document
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
 

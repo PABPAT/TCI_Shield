@@ -15,8 +15,8 @@ import boto3
 import json
 import logging
 from pathlib import Path
-from models import FinancialData, validate_model
-from config import NOVA_LITE_MODEL_ID, AWS_REGION
+from backend.core.models import FinancialData, validate_model
+from backend.core.config import NOVA_LITE_MODEL_ID, AWS_REGION
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
 

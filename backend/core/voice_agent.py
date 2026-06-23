@@ -10,6 +10,8 @@
 #                               |
 #                          Text transcript
 #                               |
+#                     Real-time Field Validation
+#                               |
 #                        TCI Strands Agent
 #
 # API: InvokeModelWithBidirectionalStream
@@ -21,6 +23,7 @@ import base64
 import json
 import uuid
 import logging
+import re
 import pyaudio
 
 from aws_sdk_bedrock_runtime.client import (
@@ -44,21 +47,201 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
 # ============================================================
 # SECTION 1 -- AUDIO CONFIGURATION
 # ============================================================
-# Nova Sonic requires specific audio formats:
-#   Input  : 16kHz, 16-bit PCM, mono
-#   Output : 24kHz, 16-bit PCM, mono, base64 encoded
 
-INPUT_SAMPLE_RATE = 16000   # microphone input rate
-OUTPUT_SAMPLE_RATE = 24000  # Nova Sonic output rate
-CHANNELS = 1                # mono audio
-FORMAT = pyaudio.paInt16
-CHUNK_SIZE = 1024           # audio chunk size in frames
+INPUT_SAMPLE_RATE  = 16000
+OUTPUT_SAMPLE_RATE = 24000
+CHANNELS           = 1
+FORMAT             = pyaudio.paInt16
+CHUNK_SIZE         = 1024
 
-# Nova Sonic model ID
 NOVA_SONIC_MODEL_ID = "amazon.nova-2-sonic-v1:0"
 
 # ============================================================
-# SECTION 2 -- SYSTEM PROMPT FOR VOICE AGENT
+# SECTION 2 -- REAL-TIME FIELD VALIDATION
+# ============================================================
+# Each step in the conversation has:
+#   - keywords : words in Alex's question that indicate this step
+#   - extract  : function to extract the value from customer's text
+#   - validate : function to check if the value is valid
+#   - error    : message to inject back if validation fails
+
+def extract_number(text: str) -> float | None:
+    """Extracts first number from text. Handles million/thousand."""
+    text = text.lower()
+    million_match = re.search(r"(\d+\.?\d*)\s*million", text)
+    if million_match:
+        return float(million_match.group(1)) * 1_000_000
+    thousand_match = re.search(r"(\d+\.?\d*)\s*thousand", text)
+    if thousand_match:
+        return float(thousand_match.group(1)) * 1_000
+    number_match = re.search(r"[\d,]+\.?\d*", text.replace(",", ""))
+    if number_match:
+        try:
+            return float(number_match.group().replace(",", ""))
+        except ValueError:
+            return None
+    return None
+
+
+def extract_percentage(text: str) -> float | None:
+    """Extracts percentage value from text."""
+    pct_match = re.search(r"(\d+\.?\d*)\s*%?", text)
+    if pct_match:
+        try:
+            return float(pct_match.group(1))
+        except ValueError:
+            return None
+    return None
+
+
+def extract_decimal(text: str) -> float | None:
+    """Extracts decimal value (0.0x format) from text."""
+    decimal_match = re.search(r"0\.\d+", text)
+    if decimal_match:
+        try:
+            return float(decimal_match.group())
+        except ValueError:
+            return None
+    pct_match = re.search(r"(\d+\.?\d*)\s*%", text)
+    if pct_match:
+        try:
+            return float(pct_match.group(1)) / 100
+        except ValueError:
+            return None
+    return None
+
+
+def extract_integer(text: str) -> int | None:
+    """Extracts first integer from text."""
+    word_numbers = {
+        "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+        "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10
+    }
+    text_lower = text.lower()
+    for word, num in word_numbers.items():
+        if word in text_lower:
+            return num
+    int_match = re.search(r"\d+", text)
+    if int_match:
+        try:
+            return int(int_match.group())
+        except ValueError:
+            return None
+    return None
+
+
+def extract_trade_type(text: str) -> str | None:
+    """Extracts trade type from text."""
+    text_lower = text.lower()
+    if "both" in text_lower:
+        return "both"
+    if "export" in text_lower:
+        return "export"
+    if "domestic" in text_lower:
+        return "domestic"
+    return None
+
+
+# Field validation rules
+FIELD_VALIDATORS = {
+    "annual_turnover": {
+        "keywords":  ["turnover", "annual turnover", "revenue"],
+        "extract":   extract_number,
+        "validate":  lambda v: v is not None and v > 0,
+        "error":     "I need a valid annual turnover amount greater than zero. Could you please provide your annual turnover in GBP?",
+        "log":       "Annual turnover"
+    },
+    "credit_sales_percentage": {
+        "keywords":  ["credit sales", "percentage of your sales", "sold on credit"],
+        "extract":   extract_percentage,
+        "validate":  lambda v: v is not None and 0 < v <= 100,
+        "error":     "Credit sales percentage must be between 1 and 100. Could you provide this as a percentage, for example 75%?",
+        "log":       "Credit sales percentage"
+    },
+    "years_in_business": {
+        "keywords":  ["how many years", "years has", "years in business", "years trading"],
+        "extract":   extract_integer,
+        "validate":  lambda v: v is not None and v > 0,
+        "error":     "I need the number of years your business has been trading. Could you please provide a whole number?",
+        "log":       "Years in business"
+    },
+    "buyer_count": {
+        "keywords":  ["how many buyers", "total number of buyers", "number of buyers"],
+        "extract":   extract_integer,
+        "validate":  lambda v: v is not None and v > 0,
+        "error":     "I need the total number of buyers as a whole number greater than zero. How many buyers do you have?",
+        "log":       "Buyer count"
+    },
+    "payment_terms": {
+        "keywords":  ["payment terms", "standard payment", "pay within", "how many days"],
+        "extract":   extract_integer,
+        "validate":  lambda v: v is not None and 0 < v <= 365,
+        "error":     "Payment terms must be between 1 and 365 days. Could you provide your standard payment terms in days?",
+        "log":       "Payment terms"
+    },
+    "top_buyer_percentage": {
+        "keywords":  ["largest single buyer", "largest buyer", "percentage of your total", "top buyer"],
+        "extract":   extract_percentage,
+        "validate":  lambda v: v is not None and 0 < v <= 100,
+        "error":     "The largest buyer percentage must be between 1 and 100. Could you provide this as a percentage?",
+        "log":       "Top buyer percentage"
+    },
+    "loss_ratio": {
+        "keywords":  ["bad debt", "loss ratio", "historical", "bad debts as"],
+        "extract":   extract_decimal,
+        "validate":  lambda v: v is not None and 0 <= v <= 1,
+        "error":     "The bad debt loss ratio must be a decimal between 0 and 1, for example 0.04 for 4%. Could you provide this as a decimal?",
+        "log":       "Loss ratio"
+    },
+    "trade_type": {
+        "keywords":  ["trade type", "export", "domestic", "type of trade"],
+        "extract":   extract_trade_type,
+        "validate":  lambda v: v in ["export", "domestic", "both"],
+        "error":     "Please specify your trade type as export, domestic, or both.",
+        "log":       "Trade type"
+    },
+}
+
+
+def detect_current_field(alex_last_message: str) -> str | None:
+    """
+    Detects which field Alex just asked about based on his last message.
+    Returns the field name or None if not detected.
+    """
+    if not alex_last_message:
+        return None
+    message_lower = alex_last_message.lower()
+    for field, config in FIELD_VALIDATORS.items():
+        for keyword in config["keywords"]:
+            if keyword in message_lower:
+                return field
+    return None
+
+
+def validate_field_response(field: str, customer_text: str) -> tuple[bool, str]:
+    """
+    Validates a customer's response for a specific field.
+
+    Returns:
+        (is_valid, error_message)
+    """
+    if field not in FIELD_VALIDATORS:
+        return True, ""
+
+    config   = FIELD_VALIDATORS[field]
+    value    = config["extract"](customer_text)
+    is_valid = config["validate"](value)
+
+    if is_valid:
+        logging.info(f"Field validated: {config['log']} = {value}")
+        return True, ""
+    else:
+        logging.warning(f"Field validation failed: {config['log']} | Input: '{customer_text}' | Extracted: {value}")
+        return False, config["error"]
+
+
+# ============================================================
+# SECTION 3 -- SYSTEM PROMPT FOR VOICE AGENT
 # ============================================================
 
 VOICE_SYSTEM_PROMPT = """
@@ -68,6 +251,14 @@ Your role is to conduct a voice-based insurance application interview.
 Keep responses SHORT and conversational -- maximum 2 sentences per response.
 Ask only ONE question at a time.
 Speak naturally as if on a phone call.
+
+CRITICAL RULES:
+- After each customer answer, ALWAYS confirm what you heard before moving on.
+  Example: "Got it, so your annual turnover is 5 million GBP -- is that correct?"
+- Only move to the next question after the customer confirms your summary.
+- If the customer says your summary is wrong, ask them to repeat their answer.
+- NEVER skip a question or assume an answer.
+- Speak slowly and clearly with natural pauses.
 
 Collect the following information in this exact order:
 
@@ -92,33 +283,35 @@ and tell the customer their application will now be processed.
 """
 
 # ============================================================
-# SECTION 3 -- NOVA SONIC CLIENT
+# SECTION 4 -- NOVA SONIC CLIENT
 # ============================================================
 
 class NovaSonicVoiceAgent:
     """
     Real-time voice agent using Amazon Nova 2 Sonic.
-    Handles bidirectional audio streaming with Nova Sonic.
+    Handles bidirectional audio streaming with real-time validation.
     """
 
     def __init__(self):
-        self.model_id           = NOVA_SONIC_MODEL_ID
-        self.region             = AWS_REGION
-        self.client             = None
-        self.stream             = None
-        self.is_active          = False
-        self.prompt_name        = str(uuid.uuid4())
-        self.content_name       = str(uuid.uuid4())
-        self.audio_content_name = str(uuid.uuid4())
-        self.audio_queue        = asyncio.Queue()
-        self.transcript         = []   # stores conversation transcript
-        self.collected_text     = ""   # accumulates assistant text response
-        self.alex_is_speaking   = False
-        self._cooldown_active   = False
-        self._cooldown_seconds  = 1.5  # seconds to mute mic after Alex speaks
+        self.model_id             = NOVA_SONIC_MODEL_ID
+        self.region               = AWS_REGION
+        self.client               = None
+        self.stream               = None
+        self.is_active            = False
+        self.prompt_name          = str(uuid.uuid4())
+        self.content_name         = str(uuid.uuid4())
+        self.audio_content_name   = str(uuid.uuid4())
+        self.audio_queue          = asyncio.Queue()
+        self.transcript           = []
+        self.collected_text       = ""
+        self.alex_is_speaking     = False
+        self._cooldown_active     = False
+        self._cooldown_seconds    = 1.5
+        self._last_alex_message   = ""   # tracks Alex's last question
+        self._pending_correction  = None # correction to inject if validation fails
 
     # ----------------------------------------------------------
-    # SECTION 3.1 -- CLIENT INITIALIZATION
+    # SECTION 4.1 -- CLIENT INITIALIZATION
     # ----------------------------------------------------------
 
     def _initialize_client(self):
@@ -142,14 +335,11 @@ class NovaSonicVoiceAgent:
         logging.info("Nova Sonic client initialized")
 
     # ----------------------------------------------------------
-    # SECTION 3.2 -- EVENT SENDER
+    # SECTION 4.2 -- EVENT SENDER
     # ----------------------------------------------------------
 
     async def send_event(self, event_json: str):
-        """
-        Sends a JSON event to the Nova Sonic bidirectional stream.
-        All communication with Nova Sonic is through JSON events.
-        """
+        """Sends a JSON event to the Nova Sonic bidirectional stream."""
         event = InvokeModelWithBidirectionalStreamInputChunk(
             value=BidirectionalInputPayloadPart(
                 bytes_=event_json.encode("utf-8")
@@ -158,21 +348,63 @@ class NovaSonicVoiceAgent:
         await self.stream.input_stream.send(event)
 
     # ----------------------------------------------------------
-    # SECTION 3.3 -- SESSION START
+    # SECTION 4.3 -- TEXT INPUT TO NOVA SONIC
+    # ----------------------------------------------------------
+
+    async def send_text_to_nova(self, text: str):
+        """
+        Injects a text message into the Nova Sonic conversation.
+        Used to send validation correction prompts back to Nova.
+        """
+        text_name = str(uuid.uuid4())
+
+        content_start = json.dumps({
+            "event": {
+                "contentStart": {
+                    "promptName":  self.prompt_name,
+                    "contentName": text_name,
+                    "type":        "TEXT",
+                    "interactive": True,
+                    "role":        "USER",
+                    "textInputConfiguration": {
+                        "mediaType": "text/plain"
+                    }
+                }
+            }
+        })
+        await self.send_event(content_start)
+
+        text_input = json.dumps({
+            "event": {
+                "textInput": {
+                    "promptName":  self.prompt_name,
+                    "contentName": text_name,
+                    "content":     text
+                }
+            }
+        })
+        await self.send_event(text_input)
+
+        content_end = json.dumps({
+            "event": {
+                "contentEnd": {
+                    "promptName":  self.prompt_name,
+                    "contentName": text_name,
+                }
+            }
+        })
+        await self.send_event(content_end)
+        logging.info(f"Correction injected: {text[:80]}...")
+
+    # ----------------------------------------------------------
+    # SECTION 4.4 -- SESSION START
     # ----------------------------------------------------------
 
     async def start_session(self):
-        """
-        Starts a Nova Sonic session with:
-        1. Session configuration (inference params)
-        2. Prompt start (voice settings)
-        3. System prompt (Alex the underwriter)
-        4. Content start (ready for audio)
-        """
+        """Starts a Nova Sonic session."""
         if not self.client:
             self._initialize_client()
 
-        # Open bidirectional stream
         self.stream = await self.client.invoke_model_with_bidirectional_stream(
             InvokeModelWithBidirectionalStreamOperationInput(
                 model_id=self.model_id
@@ -181,24 +413,24 @@ class NovaSonicVoiceAgent:
         self.is_active = True
         logging.info("Nova Sonic bidirectional stream opened")
 
-        # Event 1 -- Session start with inference config
+        # Event 1 -- Session start
         session_start = json.dumps({
             "event": {
                 "sessionStart": {
                     "inferenceConfiguration": {
-                        "maxTokens": 1024,
-                        "topP": 0.9,
+                        "maxTokens":   1024,
+                        "topP":        0.9,
                         "temperature": 0.7
                     },
                     "turnDetectionConfiguration": {
-                        "endpointingSensitivity": "HIGH"
+                        "endpointingSensitivity": "LOW"
                     }
                 }
             }
         })
         await self.send_event(session_start)
 
-        # Event 2 -- Prompt start with audio output config
+        # Event 2 -- Prompt start
         prompt_start = json.dumps({
             "event": {
                 "promptStart": {
@@ -207,20 +439,20 @@ class NovaSonicVoiceAgent:
                         "mediaType": "text/plain"
                     },
                     "audioOutputConfiguration": {
-                        "mediaType":        "audio/lpcm",
-                        "sampleRateHertz":  OUTPUT_SAMPLE_RATE,
-                        "sampleSizeBits":   16,
-                        "channelCount":     CHANNELS,
-                        "voiceId":          "matthew",
-                        "encoding":         "base64",
-                        "audioType":        "SPEECH"
+                        "mediaType":       "audio/lpcm",
+                        "sampleRateHertz": OUTPUT_SAMPLE_RATE,
+                        "sampleSizeBits":  16,
+                        "channelCount":    CHANNELS,
+                        "voiceId":         "matthew",
+                        "encoding":        "base64",
+                        "audioType":       "SPEECH"
                     }
                 }
             }
         })
         await self.send_event(prompt_start)
 
-        # Event 3 -- System prompt (Alex the underwriter)
+        # Event 3 -- System prompt
         text_content_start = json.dumps({
             "event": {
                 "contentStart": {
@@ -237,7 +469,6 @@ class NovaSonicVoiceAgent:
         })
         await self.send_event(text_content_start)
 
-        # Send system prompt text
         system_prompt_event = json.dumps({
             "event": {
                 "textInput": {
@@ -249,7 +480,6 @@ class NovaSonicVoiceAgent:
         })
         await self.send_event(system_prompt_event)
 
-        # End system prompt content
         text_content_end = json.dumps({
             "event": {
                 "contentEnd": {
@@ -260,7 +490,7 @@ class NovaSonicVoiceAgent:
         })
         await self.send_event(text_content_end)
 
-        # Event 4 -- Audio content start (ready to receive audio)
+        # Event 4 -- Audio content start
         audio_content_start = json.dumps({
             "event": {
                 "contentStart": {
@@ -270,12 +500,12 @@ class NovaSonicVoiceAgent:
                     "interactive": True,
                     "role":        "USER",
                     "audioInputConfiguration": {
-                        "mediaType":      "audio/lpcm",
+                        "mediaType":       "audio/lpcm",
                         "sampleRateHertz": INPUT_SAMPLE_RATE,
-                        "sampleSizeBits": 16,
-                        "channelCount":   CHANNELS,
-                        "audioType":      "SPEECH",
-                        "encoding":       "base64"
+                        "sampleSizeBits":  16,
+                        "channelCount":    CHANNELS,
+                        "audioType":       "SPEECH",
+                        "encoding":        "base64"
                     }
                 }
             }
@@ -284,14 +514,11 @@ class NovaSonicVoiceAgent:
         logging.info("Nova Sonic session started -- ready for audio")
 
     # ----------------------------------------------------------
-    # SECTION 3.4 -- AUDIO INPUT
+    # SECTION 4.5 -- AUDIO INPUT
     # ----------------------------------------------------------
 
     async def send_audio_chunk(self, audio_data: bytes):
-        """
-        Sends a chunk of microphone audio to Nova Sonic.
-        Audio must be base64 encoded before sending.
-        """
+        """Sends a chunk of microphone audio to Nova Sonic."""
         audio_b64   = base64.b64encode(audio_data).decode("utf-8")
         audio_event = json.dumps({
             "event": {
@@ -317,16 +544,15 @@ class NovaSonicVoiceAgent:
         await self.send_event(content_end)
 
     # ----------------------------------------------------------
-    # SECTION 3.5 -- RESPONSE PROCESSING
+    # SECTION 4.6 -- RESPONSE PROCESSING WITH VALIDATION
     # ----------------------------------------------------------
 
     async def process_responses(self):
         """
         Processes incoming responses from Nova Sonic.
-        Handles three response types:
-        - audioOutput  : Nova's spoken response (play to speaker)
-        - textOutput   : Nova's text transcript (display/log)
-        - contentEnd   : End of response turn
+        After each customer turn, validates the response against
+        the field Alex just asked about. If invalid, injects a
+        correction prompt back to Nova Sonic.
         """
         try:
             while self.is_active:
@@ -340,7 +566,7 @@ class NovaSonicVoiceAgent:
                     if "event" in json_data:
                         event = json_data["event"]
 
-                        # Handle audio output -- queue for playback
+                        # Handle audio output
                         if "audioOutput" in event:
                             audio_content = event["audioOutput"].get("content", "")
                             if audio_content:
@@ -348,47 +574,78 @@ class NovaSonicVoiceAgent:
                                 audio_bytes = base64.b64decode(audio_content)
                                 await self.audio_queue.put(audio_bytes)
 
-                        # Handle text output -- log transcript
+                        # Handle text output
                         elif "textOutput" in event:
                             text = event["textOutput"].get("content", "")
                             role = event["textOutput"].get("role", "")
+
                             if text and role == "ASSISTANT":
                                 if text.strip().startswith("{"):
                                     continue
                                 self.collected_text += text
                                 print(f"\nAlex: {text}", end="", flush=True)
+
                             elif text and role == "USER":
                                 print(f"\nYou : {text}", end="", flush=True)
                                 self.transcript.append({
                                     "role":    "user",
                                     "content": text
                                 })
+                                # Real-time field validation
+                                await self._validate_user_response(text)
 
-                        # Handle content end -- response turn complete
+                        # Handle content end
                         elif "contentEnd" in event:
                             self.alex_is_speaking = False
+
                             if self.collected_text:
+                                # Track Alex's last message for field detection
+                                self._last_alex_message = self.collected_text
                                 self.transcript.append({
                                     "role":    "assistant",
                                     "content": self.collected_text
                                 })
                                 self.collected_text = ""
-                            # Start cooldown to prevent mic picking up speaker echo
+
+                            # Inject correction if validation failed
+                            if self._pending_correction:
+                                correction = self._pending_correction
+                                self._pending_correction = None
+                                await asyncio.sleep(0.5)
+                                await self.send_text_to_nova(correction)
+
+                            # Start cooldown
                             asyncio.create_task(self._start_cooldown())
 
         except Exception as e:
             if self.is_active:
                 logging.error(f"Response processing error: {e}")
 
+    async def _validate_user_response(self, user_text: str):
+        """
+        Validates the customer's last response against the field
+        Alex just asked about. Sets _pending_correction if invalid.
+        """
+        field = detect_current_field(self._last_alex_message)
+
+        if not field:
+            return
+
+        is_valid, error_message = validate_field_response(field, user_text)
+
+        if not is_valid:
+            logging.warning(f"Invalid response for '{field}': {user_text}")
+            self._pending_correction = (
+                f"The customer provided an invalid answer for {field.replace('_', ' ')}. "
+                f"Please tell them: {error_message}"
+            )
+
     # ----------------------------------------------------------
-    # SECTION 3.6 -- AUDIO PLAYBACK
+    # SECTION 4.7 -- AUDIO PLAYBACK
     # ----------------------------------------------------------
 
     async def play_audio(self):
-        """
-        Plays Nova Sonic's audio responses through the speaker.
-        Reads from audio_queue which is filled by process_responses.
-        """
+        """Plays Nova Sonic audio responses through the speaker."""
         audio_handler  = pyaudio.PyAudio()
         speaker_stream = audio_handler.open(
             format=FORMAT,
@@ -408,14 +665,13 @@ class NovaSonicVoiceAgent:
             audio_handler.terminate()
 
     # ----------------------------------------------------------
-    # SECTION 3.7 -- MICROPHONE CAPTURE
+    # SECTION 4.8 -- MICROPHONE CAPTURE
     # ----------------------------------------------------------
 
     async def capture_audio(self):
         """
         Captures audio from microphone and streams to Nova Sonic.
-        Pauses during Alex's speech and cooldown period to prevent
-        echo feedback loop.
+        Pauses during Alex's speech and cooldown to prevent echo.
         """
         audio_handler = pyaudio.PyAudio()
         mic_stream    = audio_handler.open(
@@ -455,14 +711,13 @@ class NovaSonicVoiceAgent:
         logging.info("Audio input starting")
 
     # ----------------------------------------------------------
-    # SECTION 3.8 -- COOLDOWN
+    # SECTION 4.9 -- COOLDOWN
     # ----------------------------------------------------------
 
     async def _start_cooldown(self):
         """
         Mutes microphone briefly after Alex finishes speaking.
-        Prevents echo feedback loop where mic picks up speaker output.
-        _cooldown_seconds can be increased if echo persists.
+        Prevents echo feedback loop.
         """
         self._cooldown_active = True
         await asyncio.sleep(self._cooldown_seconds)
@@ -470,14 +725,13 @@ class NovaSonicVoiceAgent:
         logging.info("Microphone cooldown complete -- listening again")
 
     # ----------------------------------------------------------
-    # SECTION 3.9 -- SESSION END
+    # SECTION 4.10 -- SESSION END
     # ----------------------------------------------------------
 
     async def end_session(self):
         """Gracefully ends the Nova Sonic session."""
         self.is_active = False
 
-        # Send prompt end event
         prompt_end = json.dumps({
             "event": {
                 "promptEnd": {
@@ -490,7 +744,6 @@ class NovaSonicVoiceAgent:
         except Exception:
             pass
 
-        # Send session end event
         session_end = json.dumps({
             "event": {
                 "sessionEnd": {}
@@ -504,7 +757,6 @@ class NovaSonicVoiceAgent:
 
         logging.info("Nova Sonic session ended")
 
-        # Print transcript summary
         if self.transcript:
             print("\n" + "=" * 60)
             print("Conversation Transcript:")
@@ -515,18 +767,14 @@ class NovaSonicVoiceAgent:
 
 
 # ============================================================
-# SECTION 4 -- MAIN CONVERSATION LOOP
+# SECTION 5 -- MAIN CONVERSATION LOOP
 # ============================================================
 
 async def run_voice_conversation():
     """
     Runs a complete voice conversation with Nova Sonic.
-    Starts microphone capture, response processing, and
-    audio playback as concurrent async tasks.
     """
     agent = NovaSonicVoiceAgent()
-
-    # Start the session
     await agent.start_session()
 
     async def wait_for_enter():
@@ -542,11 +790,9 @@ async def run_voice_conversation():
         asyncio.create_task(wait_for_enter()),
     ]
 
-    # Wait for all tasks to complete
     await asyncio.gather(*tasks, return_exceptions=True)
     logging.info("Voice conversation complete")
 
-    # Once voice conversation ends, pass transcript to underwriting agent
     if agent.transcript:
         print("\n" + "=" * 60)
         print("Processing your application through underwriting...")
@@ -565,27 +811,28 @@ async def run_voice_conversation():
 
         INSTRUCTIONS:
         1. Extract ALL information from the transcript
-        2. Call collect_business_info with the business details
-        3. Call set_buyer_count then collect_buyer_info with buyer details
-        4. Call collect_financial_data with the financial figures
-        5. Call run_underwriting immediately
-        6. Call generate_policy_options immediately
-        7. STOP after generate_policy_options -- do NOT call issue_policy
-        8. Do NOT ask any questions -- just process and issue the policy
+        2. Call set_buyer_count with the number of buyers
+        3. Call collect_business_info with all business details
+        4. Call collect_buyer_info with all buyer details
+        5. Call collect_financial_data with the financial figures
+        6. Call run_underwriting immediately
+        7. Call generate_policy_options immediately
+        8. STOP after generate_policy_options -- do NOT call issue_policy
+        9. Do NOT ask any questions -- just process the transcript
         """
 
-        from tci_agent import run_underwriting_from_transcript
+        from backend.core.tci_agent import run_underwriting_from_transcript
         run_underwriting_from_transcript(summary_prompt)
 
-        from tci_agent import session
+        from backend.core.tci_agent import session
         if session.get("selected_policy"):
             print(f"\nPolicy issued: {session.get('selected_policy')}")
         else:
-            print("\nPolicy not issued -- check underwriting logs above")
+            print("\nPolicy options generated -- select via Streamlit UI")
 
 
 # ============================================================
-# SECTION 5 -- ENTRY POINT
+# SECTION 6 -- ENTRY POINT
 # ============================================================
 
 if __name__ == "__main__":
