@@ -16,4 +16,21 @@ build/
 .idea/
 AWSCLIV2.pkg
 *.pkg
-*.dmgAWSCLIV2.pkg
+*.dmg
+AWSCLIV2.pkg
+
+# Frontend
+frontend/node_modules/
+frontend/.next/
+frontend/.env.local
+
+# Backend
+backend/__pycache__/
+*.pyc
+
+# Python
+.env.local
+
+# Misc
+*.dmg
+.idea/

@@ -10,6 +10,10 @@
 #   Policy   : POL-{YEAR}-{4 digit seq}         e.g. POL-2026-0001
 #   Claim    : CLM-{YEAR}-{4 digit seq}         e.g. CLM-2026-0001
 #   Buyer    : REG-{CC}-{registration_number}   e.g. REG-GB-12345678
+#
+# Status values align with backend/core/enums.py
+#   PolicyStatus : inforce, expired, canceled, declined
+#   ClaimStatus  : pending, approved, rejected, paid
 # ============================================================
 
 import boto3
@@ -19,123 +23,30 @@ from datetime import datetime
 from decimal import Decimal
 from botocore.exceptions import ClientError
 
+from backend.core.enums import PolicyStatus, ClaimStatus
+
 logging.basicConfig(level=logging.INFO, format="%(levelname)s - %(message)s")
 
-# ============================================================
-# CONNECTION
-# ============================================================
-
 dynamodb = boto3.resource("dynamodb", region_name="us-east-1")
-client   = boto3.client("dynamodb",   region_name="us-east-1")
-
-# ============================================================
-# TABLE DEFINITIONS
-# ============================================================
-# tci_customers fields:
-#   customer_id      : CUST-0001
-#   business_name    : BuildRight UK Ltd
-#   registration_no  : REG-GB-12345678
-#   industry         : construction
-#   trade_type       : export
-#   annual_turnover  : 5000000
-#   country          : United Kingdom
-#   contact_email    : john@buildright.co.uk
-#   policies         : list of policy objects
-#   created_at       : 2026-02-21T10:00:00
-#   updated_at       : 2026-02-21T10:00:00
-#
-# Each policy object:
-#   policy_id            : POL-2026-0001
-#   status               : ACTIVE / EXPIRED / CANCELLED / DECLINED
-#   risk_score           : 45
-#   risk_tier            : Enhanced
-#   premium_rate         : 1.75
-#   annual_premium       : 35000.00
-#   term_classification  : Short Term
-#   policy_start_date    : 2026-03-01
-#   policy_end_date      : 2027-03-01
-#   covered_buyers       : [buyer_ids]
-#   claims               : list of claim objects
-#
-# Each claim object:
-#   claim_id       : CLM-2026-0001
-#   buyer_id       : REG-FR-87654321
-#   invoice_amount : 50000.00
-#   claimed_amount : 42500.00
-#   status         : PENDING / APPROVED / REJECTED / PAID
-#   reason         : INSOLVENCY / PROTRACTED_DEFAULT
-#   claim_date     : 2026-06-01
-#
-# tci_buyers fields:
-#   buyer_id          : REG-FR-87654321
-#   registration_no   : 87654321
-#   country_code      : FR
-#   business_name     : AcmeCorp France SAS
-#   industry          : manufacturing
-#   sic_code          : 2599
-#   status            : active / dissolved / unknown
-#   incorporation_date: 2005-06-15
-#   total_claims      : 1
-#   total_claims_paid : 42500.00
-#   risk_flag         : None / WATCH / HIGH_RISK
-#   api_data          : raw data from Companies House
-#   created_at        : 2026-02-21T10:00:00
-#   updated_at        : 2026-02-21T10:00:00
 
 
 # ============================================================
-# SECTION 1 -- TABLE CREATION
-# ============================================================
-
-def create_tables():
-    """Creates both DynamoDB tables if they do not already exist."""
-    tables = [
-        {
-            "TableName": "tci_customers",
-            "KeySchema": [{"AttributeName": "customer_id", "KeyType": "HASH"}],
-            "AttributeDefinitions": [{"AttributeName": "customer_id", "AttributeType": "S"}],
-            "BillingMode": "PAY_PER_REQUEST"
-        },
-        {
-            "TableName": "tci_buyers",
-            "KeySchema": [{"AttributeName": "buyer_id", "KeyType": "HASH"}],
-            "AttributeDefinitions": [{"AttributeName": "buyer_id", "AttributeType": "S"}],
-            "BillingMode": "PAY_PER_REQUEST"
-        }
-    ]
-
-    for t in tables:
-        try:
-            client.describe_table(TableName=t["TableName"])
-            logging.info(f"Table exists    : {t['TableName']}")
-        except ClientError as e:
-            if e.response["Error"]["Code"] == "ResourceNotFoundException":
-                logging.info(f"Creating table  : {t['TableName']}")
-                dynamodb.create_table(**t)
-                client.get_waiter("table_exists").wait(TableName=t["TableName"])
-                logging.info(f"Table created   : {t['TableName']}")
-
-
-# ============================================================
-# SECTION 2 -- ID GENERATORS
+# SECTION 1 -- ID GENERATORS
 # ============================================================
 
 def generate_customer_id() -> str:
-    """Generates next sequential customer ID. Rolls over naturally."""
+    """Generates next sequential customer ID."""
     table = dynamodb.Table("tci_customers")
     try:
         response = table.scan(ProjectionExpression="customer_id")
         items    = response.get("Items", [])
         if not items:
             return "CUST-0001"
-        numbers = [
-            int(i["customer_id"].replace("CUST-", ""))
-            for i in items
-            if i["customer_id"].replace("CUST-", "").isdigit()
-        ]
-        return f"CUST-{str(max(numbers) + 1).zfill(4)}"
-    except ClientError:
-        return "CUST-0001"
+        ids      = [int(i["customer_id"].split("-")[1]) for i in items if "-" in i.get("customer_id", "")]
+        next_num = max(ids) + 1 if ids else 1
+        return f"CUST-{str(next_num).zfill(4)}"
+    except Exception:
+        return f"CUST-{str(datetime.now().microsecond).zfill(4)}"
 
 
 def generate_policy_id() -> str:
@@ -143,16 +54,19 @@ def generate_policy_id() -> str:
     year  = datetime.now().year
     table = dynamodb.Table("tci_customers")
     try:
-        response       = table.scan(ProjectionExpression="policies")
-        all_policy_ids = []
+        response = table.scan(ProjectionExpression="policies")
+        all_ids  = []
         for item in response.get("Items", []):
             for policy in item.get("policies", []):
                 pid = policy.get("policy_id", "")
                 if pid.startswith(f"POL-{year}-"):
-                    all_policy_ids.append(int(pid.split("-")[-1]))
-        next_num = max(all_policy_ids) + 1 if all_policy_ids else 1
+                    try:
+                        all_ids.append(int(pid.split("-")[-1]))
+                    except ValueError:
+                        pass
+        next_num = max(all_ids) + 1 if all_ids else 1
         return f"POL-{year}-{str(next_num).zfill(4)}"
-    except ClientError:
+    except Exception:
         return f"POL-{year}-0001"
 
 
@@ -161,27 +75,30 @@ def generate_claim_id() -> str:
     year  = datetime.now().year
     table = dynamodb.Table("tci_customers")
     try:
-        response      = table.scan(ProjectionExpression="policies")
-        all_claim_ids = []
+        response = table.scan(ProjectionExpression="policies")
+        all_ids  = []
         for item in response.get("Items", []):
             for policy in item.get("policies", []):
                 for claim in policy.get("claims", []):
                     cid = claim.get("claim_id", "")
                     if cid.startswith(f"CLM-{year}-"):
-                        all_claim_ids.append(int(cid.split("-")[-1]))
-        next_num = max(all_claim_ids) + 1 if all_claim_ids else 1
+                        try:
+                            all_ids.append(int(cid.split("-")[-1]))
+                        except ValueError:
+                            pass
+        next_num = max(all_ids) + 1 if all_ids else 1
         return f"CLM-{year}-{str(next_num).zfill(4)}"
-    except ClientError:
+    except Exception:
         return f"CLM-{year}-0001"
 
 
 def generate_buyer_id(country_code: str, registration_number: str) -> str:
-    """Generates buyer ID from country code and registration number."""
-    return f"REG-{country_code.upper().strip()}-{registration_number.strip()}"
+    """Generates buyer ID in format REG-{CC}-{registration_number}."""
+    return f"REG-{country_code.upper()}-{registration_number}"
 
 
 # ============================================================
-# SECTION 3 -- CUSTOMER OPERATIONS
+# SECTION 2 -- CUSTOMER OPERATIONS
 # ============================================================
 
 def save_customer(data: dict) -> str:
@@ -254,35 +171,33 @@ def add_claim_to_policy(customer_id: str, policy_id: str, claim: dict):
 
 
 # ============================================================
-# SECTION 4 -- BUYER OPERATIONS
+# SECTION 3 -- BUYER OPERATIONS
 # ============================================================
 
 def save_buyer(data: dict) -> str:
-    """Saves a new buyer. Returns buyer_id."""
-    table    = dynamodb.Table("tci_buyers")
-    buyer_id = generate_buyer_id(
+    """Saves or updates a buyer record. Returns buyer_id."""
+    table     = dynamodb.Table("tci_buyers")
+    buyer_id  = generate_buyer_id(
         data.get("country_code", "XX"),
-        data.get("registration_number", data.get("registration_no", "UNKNOWN"))
+        data.get("registration_number", "UNKNOWN")
     )
     now = datetime.now().isoformat()
 
-    table.put_item(Item={
-        "buyer_id":           buyer_id,
-        "registration_no":    data.get("registration_no"),
-        "country_code":       data.get("country_code"),
-        "business_name":      data.get("business_name"),
-        "industry":           data.get("industry"),
-        "sic_code":           data.get("sic_code"),
-        "status":             data.get("status", "unknown"),
-        "incorporation_date": data.get("incorporation_date"),
-        "total_claims":       0,
-        "total_claims_paid":  Decimal("0"),
-        "risk_flag":          None,
-        "api_data":           json.dumps(data.get("api_data", {})),
-        "created_at":         now,
-        "updated_at":         now,
-    })
-    logging.info(f"Buyer saved     : {buyer_id}")
+    try:
+        table.put_item(Item={
+            "buyer_id":            buyer_id,
+            "registration_number": data.get("registration_number", "UNKNOWN"),
+            "country_code":        data.get("country_code", "XX"),
+            "business_name":       data.get("business_name"),
+            "industry":            data.get("industry"),
+            "status":              data.get("status", "active"),
+            "created_at":          now,
+            "updated_at":          now,
+        })
+        logging.info(f"Buyer saved     : {buyer_id}")
+    except Exception as e:
+        logging.error(f"Failed to save buyer: {e}")
+
     return buyer_id
 
 
@@ -291,99 +206,3 @@ def get_buyer(buyer_id: str) -> dict:
     table    = dynamodb.Table("tci_buyers")
     response = table.get_item(Key={"buyer_id": buyer_id})
     return response.get("Item")
-
-
-def get_buyer_experience(buyer_id: str) -> dict:
-    """
-    Returns our experience with a specific buyer.
-    Logic for how this influences scoring to be defined later.
-    """
-    buyer = get_buyer(buyer_id)
-    if not buyer:
-        return {
-            "experience":        "NEW_BUYER",
-            "total_claims":      0,
-            "total_claims_paid": 0,
-            "risk_flag":         None
-        }
-    return {
-        "experience":        "KNOWN_BUYER",
-        "total_claims":      buyer.get("total_claims", 0),
-        "total_claims_paid": float(buyer.get("total_claims_paid", 0)),
-        "risk_flag":         buyer.get("risk_flag"),
-    }
-
-
-# ============================================================
-# SECTION 5 -- TEST
-# ============================================================
-
-if __name__ == "__main__":
-
-    logging.info("Database setup and test started")
-
-    # Create tables
-    create_tables()
-
-    # Save customer
-    cust_id = save_customer({
-        "business_name":   "BuildRight UK Ltd",
-        "registration_no": "REG-GB-12345678",
-        "industry":        "construction",
-        "trade_type":      "export",
-        "annual_turnover": 5000000,
-        "country":         "United Kingdom",
-        "contact_email":   "john@buildright.co.uk",
-    })
-
-    # Save buyer
-    test_buyer_id = save_buyer({
-        "registration_number":  "87654321",
-        "country_code":         "FR",
-        "business_name":        "AcmeCorp France SAS",
-        "industry":             "manufacturing",
-        "sic_code":             "2599",
-        "status":               "active",
-        "incorporation_date":   "2005-06-15",
-        "api_data":             {"source": "Companies House", "verified": True}
-    })
-
-    # Add policy to customer
-    test_policy_id = generate_policy_id()
-    add_policy_to_customer(cust_id, {
-        "policy_id":           test_policy_id,
-        "status":              "ACTIVE",
-        "risk_score":          45,
-        "risk_tier":           "Enhanced",
-        "premium_rate":        Decimal("1.75"),
-        "annual_premium":      Decimal("35000"),
-        "term_classification": "Short Term",
-        "policy_start_date":   "2026-03-01",
-        "policy_end_date":     "2027-03-01",
-        "covered_buyers":      [test_buyer_id],
-        "claims":              []
-    })
-
-    # Add claim to policy
-    test_claim_id = generate_claim_id()
-    add_claim_to_policy(cust_id, test_policy_id, {
-        "claim_id":       test_claim_id,
-        "buyer_id":       test_buyer_id,
-        "invoice_amount": Decimal("50000"),
-        "claimed_amount": Decimal("42500"),
-        "status":         "PENDING",
-        "reason":         "PROTRACTED_DEFAULT",
-        "claim_date":     "2026-06-01"
-    })
-
-    # Verify all records
-    test_customer = get_customer(cust_id)
-    test_buyer    = get_buyer(test_buyer_id)
-    exp           = get_buyer_experience(test_buyer_id)
-
-    logging.info(f"Customer : {test_customer['business_name']} | Policies: {len(test_customer['policies'])}")
-    logging.info(f"Policy   : {test_customer['policies'][0]['policy_id']} | Tier: {test_customer['policies'][0]['risk_tier']}")
-    logging.info(f"Claim    : {test_customer['policies'][0]['claims'][0]['claim_id']} | Status: {test_customer['policies'][0]['claims'][0]['status']}")
-    logging.info(f"Buyer    : {test_buyer['business_name']} | Status: {test_buyer['status']}")
-    logging.info(f"Exp      : {exp['experience']} | Claims: {exp['total_claims']}")
-    logging.info("All database operations complete")
