@@ -30,7 +30,12 @@ backend/__pycache__/
 
 # Python
 .env.local
+.pytest_cache/
 
 # Misc
 *.dmg
 .idea/
+
+# Local AI assistant instructions -- never committed
+CLAUDE.md
+claude.md
