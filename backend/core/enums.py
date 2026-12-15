@@ -13,6 +13,7 @@ class SessionStatus(str, Enum):
 
 
 class PolicyStatus(str, Enum):
+    pending_review = "pending_review"   # held until a human reviewer decides
     inforce  = "inforce"
     expired  = "expired"
     canceled = "canceled"
@@ -24,6 +25,13 @@ class ClaimStatus(str, Enum):
     approved = "approved"
     rejected = "rejected"
     paid     = "paid"
+
+
+class ReviewStatus(str, Enum):
+    pending    = "PENDING"
+    approved   = "APPROVED"
+    overridden = "OVERRIDDEN"
+    declined   = "DECLINED"
 
 
 class RiskTier(str, Enum):
