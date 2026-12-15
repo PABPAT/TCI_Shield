@@ -6,3 +6,5 @@ boto3
 strands-agents
 pydantic
 python-dotenv
+sqlalchemy==2.1.10
+psycopg[binary]==3.3.10
