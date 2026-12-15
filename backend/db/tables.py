@@ -47,7 +47,7 @@ class Base(DeclarativeBase):
     })
 
 
-def _status_column(enum_cls: type[PyEnum]) -> Enum:
+def _make_status_type(enum_cls: type[PyEnum]) -> Enum:
     """Store the enum's value (e.g. 'inforce') as text, guarded by a CHECK constraint."""
     return Enum(
         enum_cls,
@@ -58,11 +58,11 @@ def _status_column(enum_cls: type[PyEnum]) -> Enum:
     )
 
 
-def _created_at() -> Mapped[datetime]:
+def _make_created_at_column() -> Mapped[datetime]:
     return mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-def _updated_at() -> Mapped[datetime]:
+def _make_updated_at_column() -> Mapped[datetime]:
     return mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
@@ -81,8 +81,8 @@ class Customer(Base):
     trade_type:      Mapped[str | None]     = mapped_column(String(20))
     annual_turnover: Mapped[Decimal | None] = mapped_column(Money)
     country:         Mapped[str | None]     = mapped_column(String(100))
-    created_at:      Mapped[datetime]       = _created_at()
-    updated_at:      Mapped[datetime]       = _updated_at()
+    created_at:      Mapped[datetime]       = _make_created_at_column()
+    updated_at:      Mapped[datetime]       = _make_updated_at_column()
 
 
 class Policy(Base):
@@ -90,7 +90,7 @@ class Policy(Base):
 
     policy_id:           Mapped[str]             = mapped_column(String(20), primary_key=True)
     customer_id:         Mapped[str]             = mapped_column(ForeignKey("customers.customer_id"), index=True)
-    status:              Mapped[PolicyStatus]    = mapped_column(_status_column(PolicyStatus), index=True)
+    status:              Mapped[PolicyStatus]    = mapped_column(_make_status_type(PolicyStatus), index=True)
     risk_score:          Mapped[int]             = mapped_column(Integer)
     risk_tier:           Mapped[str]             = mapped_column(String(20))
     premium_rate:        Mapped[Decimal]         = mapped_column(Numeric(6, 3))
@@ -101,8 +101,8 @@ class Policy(Base):
     start_date:          Mapped[date | None]     = mapped_column(Date)
     end_date:            Mapped[date | None]     = mapped_column(Date)
     underwriting_result: Mapped[dict[str, Any]]  = mapped_column(JSONB)
-    created_at:          Mapped[datetime]        = _created_at()
-    updated_at:          Mapped[datetime]        = _updated_at()
+    created_at:          Mapped[datetime]        = _make_created_at_column()
+    updated_at:          Mapped[datetime]        = _make_updated_at_column()
 
 
 class Buyer(Base):
@@ -121,8 +121,8 @@ class Buyer(Base):
     country_code:        Mapped[str]        = mapped_column(String(2))
     registration_number: Mapped[str | None] = mapped_column(String(50))
     industry:            Mapped[str | None] = mapped_column(String(100))
-    created_at:          Mapped[datetime]   = _created_at()
-    updated_at:          Mapped[datetime]   = _updated_at()
+    created_at:          Mapped[datetime]   = _make_created_at_column()
+    updated_at:          Mapped[datetime]   = _make_updated_at_column()
 
 
 class PolicyBuyer(Base):
@@ -143,11 +143,11 @@ class Claim(Base):
     invoice_amount: Mapped[Decimal]     = mapped_column(Money)
     claimed_amount: Mapped[Decimal]     = mapped_column(Money)
     reason:         Mapped[str]         = mapped_column(String(30))
-    status:         Mapped[ClaimStatus] = mapped_column(_status_column(ClaimStatus), index=True)
+    status:         Mapped[ClaimStatus] = mapped_column(_make_status_type(ClaimStatus), index=True)
     reviewer_notes: Mapped[str | None]  = mapped_column(Text)
     claim_date:     Mapped[date]        = mapped_column(Date, server_default=func.current_date())
-    submitted_at:   Mapped[datetime]    = _created_at()
-    updated_at:     Mapped[datetime]    = _updated_at()
+    submitted_at:   Mapped[datetime]    = _make_created_at_column()
+    updated_at:     Mapped[datetime]    = _make_updated_at_column()
 
 
 # ============================================================
@@ -161,7 +161,7 @@ class ReviewApplication(Base):
     application_id:       Mapped[str]             = mapped_column(String(20), primary_key=True)
     policy_id:            Mapped[str]             = mapped_column(ForeignKey("policies.policy_id"), unique=True)
     session_id:           Mapped[str | None]      = mapped_column(String(64))
-    review_status:        Mapped[ReviewStatus]    = mapped_column(_status_column(ReviewStatus), index=True)
+    review_status:        Mapped[ReviewStatus]    = mapped_column(_make_status_type(ReviewStatus), index=True)
     business_name:        Mapped[str]             = mapped_column(String(200))
     risk_score:           Mapped[int]             = mapped_column(Integer)
     risk_tier:            Mapped[str]             = mapped_column(String(20))
@@ -170,7 +170,7 @@ class ReviewApplication(Base):
     reviewer_email:       Mapped[str | None]      = mapped_column(String(320))
     justification:        Mapped[str | None]      = mapped_column(Text)
     override_tier:        Mapped[str | None]      = mapped_column(String(20))
-    created_at:           Mapped[datetime]        = _created_at()
+    created_at:           Mapped[datetime]        = _make_created_at_column()
     reviewed_at:          Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -180,9 +180,9 @@ class ChatSession(Base):
 
     session_id:  Mapped[str]             = mapped_column(String(64), primary_key=True)
     owner_email: Mapped[str]             = mapped_column(String(320), index=True)
-    status:      Mapped[SessionStatus]   = mapped_column(_status_column(SessionStatus), index=True)
+    status:      Mapped[SessionStatus]   = mapped_column(_make_status_type(SessionStatus), index=True)
     state:       Mapped[dict[str, Any]]  = mapped_column(JSONB)
-    created_at:  Mapped[datetime]        = _created_at()
+    created_at:  Mapped[datetime]        = _make_created_at_column()
     last_active: Mapped[datetime]        = mapped_column(DateTime(timezone=True), server_default=func.now())
     closed_at:   Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

@@ -2,17 +2,38 @@
 Shared fixtures.
 
 Database tests run against TEST_DATABASE_URL (a Neon test branch or a
-local Postgres) and are skipped when it is not set. They create every
-table, then drop them all, so they must never point at real data.
+local Postgres) and are skipped when it is not set. The schema is built
+with the Alembic migrations -- the same path production uses -- and
+dropped afterwards, so the URL must never point at real data.
 """
 
 import os
+from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import text
 
 import backend.core.config  # noqa: F401  -- loads .env into os.environ
 from backend.db.engine import make_engine
 from backend.db.tables import Base
+
+ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
+
+
+def run_alembic(connection, action: str, revision: str) -> None:
+    """Run an Alembic command ('upgrade' / 'downgrade') on an open connection."""
+    config = Config(str(ALEMBIC_INI))
+    config.attributes["connection"] = connection
+    config.attributes["configure_logger"] = False
+    getattr(command, action)(config, revision)
+
+
+def _drop_schema(engine) -> None:
+    Base.metadata.drop_all(engine)
+    with engine.begin() as connection:
+        connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
 
 
 @pytest.fixture(scope="session")
@@ -24,11 +45,18 @@ def db_engine():
         pytest.fail("TEST_DATABASE_URL must not equal DATABASE_URL -- these tests drop all tables")
 
     engine = make_engine(url)
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
+    _drop_schema(engine)
+    with engine.begin() as connection:
+        run_alembic(connection, "upgrade", "head")
     yield engine
-    Base.metadata.drop_all(engine)
+    _drop_schema(engine)
     engine.dispose()
+
+
+@pytest.fixture
+def alembic():
+    """Lets a test run migrations: alembic(connection, 'downgrade', 'base')."""
+    return run_alembic
 
 
 @pytest.fixture
