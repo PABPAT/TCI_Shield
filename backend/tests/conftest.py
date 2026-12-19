@@ -14,6 +14,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 import backend.core.config  # noqa: F401  -- loads .env into os.environ
 from backend.db.engine import make_engine
@@ -66,3 +67,10 @@ def db(db_engine):
         transaction = connection.begin()
         yield connection
         transaction.rollback()
+
+
+@pytest.fixture
+def db_session(db):
+    """An ORM session on the rolled-back connection; repository code under test uses it."""
+    with Session(bind=db, join_transaction_mode="create_savepoint") as session:
+        yield session
