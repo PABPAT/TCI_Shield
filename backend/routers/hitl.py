@@ -30,9 +30,9 @@ HITL_THRESHOLDS = {
     "negative_tnw":          True,  # Always flag negative TNW
 }
 
-# High-risk country codes that trigger HITL
+# High-risk country codes (ISO 3166 alpha-3) that trigger HITL
 HIGH_RISK_COUNTRIES = {
-    "VE", "LB", "SY", "IR", "KP", "CU", "SD", "LY", "YE", "AF"
+    "VEN", "LBN", "SYR", "IRN", "PRK", "CUB", "SDN", "LBY", "YEM", "AFG"
 }
 
 # ============================================================

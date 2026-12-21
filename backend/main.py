@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.routers import chat, claims, dashboard, hitl, policy
+from backend.core.config import load_settings
 from backend.core.session_manager import start_scheduler, stop_scheduler
 
 logging.basicConfig(
@@ -19,6 +20,9 @@ logging.basicConfig(
     format="%(levelname)s - %(asctime)s - %(name)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
+
+# Fail fast: a missing variable stops the server here, before it takes traffic.
+settings = load_settings()
 
 # ============================================================
 # SECTION 1 -- LIFESPAN (startup + shutdown)
@@ -56,15 +60,9 @@ app = FastAPI(
 # SECTION 3 -- CORS MIDDLEWARE
 # ============================================================
 
-origins = [
-    "http://localhost:3000",   # Next.js dev server
-    "http://localhost:8501",   # Streamlit (during migration)
-    "http://localhost:8000",   # FastAPI itself (for testing)
-]
-
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=list(settings.cors_origins),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

@@ -2,7 +2,6 @@ name: Tests
 
 on:
   pull_request:
-    branches: [main]
   push:
     branches: [main]
 
@@ -12,6 +11,27 @@ permissions:
 jobs:
   pytest:
     runs-on: ubuntu-latest
+
+    # Throwaway Postgres so the database tests run here instead of skipping.
+    # Matches Neon's Postgres major version.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: tci
+          POSTGRES_PASSWORD: tci
+          POSTGRES_DB: tci_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://tci:tci@localhost:5432/tci_test
+
     steps:
       - uses: actions/checkout@v4
 
@@ -25,4 +45,5 @@ jobs:
         run: pip install -r backend/requirements-dev.txt
 
       - name: Run tests
-        run: pytest
+        # -rs lists skipped tests, so a silently skipped database suite is visible.
+        run: pytest -rs
