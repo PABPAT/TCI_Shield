@@ -297,7 +297,7 @@ def collect_business_info(
     5. credit_sales_percentage: percentage sold on credit -- must be > 0
     6. years_in_business      : years trading -- must be > 0
     7. customer_country       : full country name where business is based
-    8. customer_country_code  : 2-letter country code derived from country name
+    8. customer_country_code  : 3-letter ISO country code (e.g. GBR) derived from country name
 
     Returns confirmation of what was collected.
     """
@@ -356,7 +356,7 @@ def collect_buyer_info(
     - buyers: list of buyer objects, each must have:
         - name             : buyer business name
         - country          : buyer country full name
-        - country_code     : 2-letter code derived from country name
+        - country_code     : 3-letter ISO code (e.g. DEU) derived from country name
         - industry         : buyer industry sector
         - exposure_amount  : credit exposure in GBP
         - registration_number: registration number or "UNKNOWN"
@@ -762,9 +762,9 @@ Step 2  -- Ask about trade type (export, domestic, or both). Explain that domest
 Step 3  -- Ask about annual turnover in GBP
 Step 4  -- Ask about credit sales percentage
 Step 5  -- Ask about years in business
-Step 6  -- Call collect_business_info tool ONLY after ALL of Steps 1-5 are complete. All 8 fields must be collected: business name, industry, trade type, annual turnover, credit sales percentage, years in business, customer country, AND customer country code. Derive the 2-letter country code yourself from the country name. Never call this tool if any field is missing.
+Step 6  -- Call collect_business_info tool ONLY after ALL of Steps 1-5 are complete. All 8 fields must be collected: business name, industry, trade type, annual turnover, credit sales percentage, years in business, customer country, AND customer country code. Derive the 3-letter ISO country code (e.g. GBR) yourself from the country name. Never call this tool if any field is missing.
 Step 7  -- Ask for the total number of buyers they have
-Step 8  -- For EACH buyer, ask for name, country, industry, and credit exposure amount ONE buyer at a time. Derive the 2-letter country code yourself. Never ask the customer for a country code. Do NOT proceed to Step 9 until you have collected details for ALL buyers declared in Step 7.
+Step 8  -- For EACH buyer, ask for name, country, industry, and credit exposure amount ONE buyer at a time. Derive the 3-letter ISO country code (e.g. GBR) yourself. Never ask the customer for a country code. Do NOT proceed to Step 9 until you have collected details for ALL buyers declared in Step 7.
 Step 9  -- Ask about standard payment terms in days
 Step 10 -- Ask about the largest single buyer as a percentage of total exposure
 Step 11 -- Ask about historical bad debt loss ratio as a decimal

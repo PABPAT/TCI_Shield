@@ -27,7 +27,7 @@ class BusinessInfo(BaseModel):
     credit_sales_percentage:  float = Field(..., gt=0, le=100,   description="Percentage of turnover sold on credit")
     years_in_business:        int   = Field(..., gt=0,           description="Years the business has been trading")
     customer_country:         str   = Field(..., min_length=2,   description="Country where business is based")
-    customer_country_code:    str   = Field(..., min_length=2, max_length=3, description="2-letter country code")
+    customer_country_code:    str   = Field(..., pattern=r"^[A-Za-z]{3}$", description="ISO 3166 alpha-3 code, e.g. GBR")
 
     @field_validator("trade_type")
     @classmethod
@@ -61,7 +61,7 @@ class Buyer(BaseModel):
     """
     name:                str   = Field(..., min_length=1,  description="Buyer business name")
     country:             str   = Field(..., min_length=2,  description="Buyer country full name")
-    country_code:        str   = Field(..., min_length=2, max_length=3, description="2-letter country code")
+    country_code:        str   = Field(..., pattern=r"^[A-Za-z]{3}$", description="ISO 3166 alpha-3 code, e.g. DEU")
     industry:            str   = Field(..., min_length=2,  description="Buyer industry sector")
     exposure_amount:     float = Field(..., gt=0,          description="Credit exposure in GBP")
     registration_number: str   = Field("UNKNOWN",          description="Company registration number")
