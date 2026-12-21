@@ -6,6 +6,7 @@ customer record back, so its policies stay together.
 """
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.db.repositories.id_counters import IdCounterRepository
@@ -22,17 +23,24 @@ class CustomerRepository:
         customer.business_name = customer.business_name.strip()
 
         existing = self._find(customer.email, customer.business_name)
-        if existing:
-            return existing
+        return existing or self._add_unless_raced(customer)
 
-        customer.customer_id = IdCounterRepository(self._session).next_customer_id()
-        self._session.add(customer)
-        self._session.flush()
-        return customer
+    def _add_unless_raced(self, customer: Customer) -> Customer:
+        """Save the customer; if a simultaneous request saved it first, return that one."""
+        try:
+            with self._session.begin_nested():
+                customer.customer_id = IdCounterRepository(self._session).next_customer_id()
+                self._session.add(customer)
+            return customer
+        except IntegrityError:
+            winner = self._find(customer.email, customer.business_name)
+            if winner is None:
+                raise
+            return winner
 
     def _find(self, email: str, business_name: str) -> Customer | None:
         query = select(Customer).where(
-            Customer.email == email,
+            func.lower(Customer.email) == email,
             func.lower(Customer.business_name) == business_name.lower(),
         )
         return self._session.scalars(query).first()
