@@ -1,9 +1,9 @@
 # ============================================================
 # TRADE CREDIT INSURANCE — CONFIGURATION
 # ============================================================
-# Secrets come only from environment variables (or a local .env).
-# This file holds names and defaults, never secret values.
-# See .env.example for the full list of variables.
+# Store all API keys and configuration here.
+# NEVER commit this file to GitHub or share it publicly.
+# Add config.py to your .gitignore file.
 # ============================================================
 import os
 from dataclasses import dataclass
@@ -54,32 +54,41 @@ class Settings:
 
 
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
-    """
-    Build Settings from environment variables.
+    """Build Settings from environment variables, failing fast on bad config."""
+    required = _read_required(env)
+    _check_auth_secret_length(required["INTERNAL_AUTH_SECRET"])
 
-    Reports every missing variable in one error, so a fresh deploy
-    can be fixed in one pass instead of one restart per variable.
+    return Settings(
+        database_url=required["DATABASE_URL"],
+        gemini_api_key=required["GEMINI_API_KEY"],
+        gemini_model=env.get("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL,
+        internal_auth_secret=required["INTERNAL_AUTH_SECRET"],
+        cors_origins=_parse_origins(env.get("CORS_ORIGINS", DEFAULT_CORS_ORIGINS)),
+    )
+
+
+def _read_required(env: Mapping[str, str]) -> dict[str, str]:
+    """
+    Return every required variable, or raise one error naming all missing ones,
+    so a fresh deploy can be fixed in one pass instead of one restart per variable.
     """
     values = {name: env.get(name, "").strip() for name in REQUIRED_ENV_VARS}
-
     missing = [name for name, value in values.items() if not value]
     if missing:
         raise MissingSettingsError(
             f"Missing required environment variables: {', '.join(missing)}. "
             "See .env.example."
         )
+    return values
 
-    if len(values["INTERNAL_AUTH_SECRET"]) < MIN_AUTH_SECRET_LENGTH:
+
+def _check_auth_secret_length(secret: str) -> None:
+    if len(secret) < MIN_AUTH_SECRET_LENGTH:
         raise MissingSettingsError(
             f"INTERNAL_AUTH_SECRET must be at least {MIN_AUTH_SECRET_LENGTH} characters."
         )
 
-    cors_raw = env.get("CORS_ORIGINS", DEFAULT_CORS_ORIGINS)
 
-    return Settings(
-        database_url=values["DATABASE_URL"],
-        gemini_api_key=values["GEMINI_API_KEY"],
-        gemini_model=env.get("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL,
-        internal_auth_secret=values["INTERNAL_AUTH_SECRET"],
-        cors_origins=tuple(o.strip() for o in cors_raw.split(",") if o.strip()),
-    )
+def _parse_origins(raw: str) -> tuple[str, ...]:
+    """'https://a.com, https://b.com,' -> ('https://a.com', 'https://b.com')"""
+    return tuple(origin.strip() for origin in raw.split(",") if origin.strip())
