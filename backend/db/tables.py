@@ -20,6 +20,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     MetaData,
     Numeric,
@@ -84,6 +85,15 @@ class Customer(Base):
     created_at:      Mapped[datetime]       = _make_created_at_column()
     updated_at:      Mapped[datetime]       = _make_updated_at_column()
 
+
+# One customer per signed-in email + business name, ignoring case.
+# Enforced here, not only in code, so simultaneous applications can't duplicate it.
+Index(
+    "uq_customers_email_business_name",
+    func.lower(Customer.email),
+    func.lower(Customer.business_name),
+    unique=True,
+)
 
 class Policy(Base):
     __tablename__ = "policies"
