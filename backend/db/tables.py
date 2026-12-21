@@ -128,7 +128,7 @@ class Buyer(Base):
 
     buyer_id:            Mapped[int]        = mapped_column(Integer, primary_key=True)
     business_name:       Mapped[str]        = mapped_column(String(200))
-    country_code:        Mapped[str]        = mapped_column(String(2))
+    country_code:        Mapped[str]        = mapped_column(String(3))
     registration_number: Mapped[str | None] = mapped_column(String(50))
     industry:            Mapped[str | None] = mapped_column(String(100))
     created_at:          Mapped[datetime]   = _make_created_at_column()
