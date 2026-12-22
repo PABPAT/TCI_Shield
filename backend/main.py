@@ -8,11 +8,12 @@ Run with: uvicorn backend.main:app --reload --port 8000
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.routers import chat, claims, dashboard, hitl, policy
 from backend.core.config import load_settings
+from backend.core.security import current_user, require_admin
 from backend.core.session_manager import start_scheduler, stop_scheduler
 
 logging.basicConfig(
@@ -55,6 +56,7 @@ app = FastAPI(
     ),
     lifespan=lifespan,
 )
+app.state.settings = settings
 
 # ============================================================
 # SECTION 3 -- CORS MIDDLEWARE
@@ -72,11 +74,14 @@ app.add_middleware(
 # SECTION 4 -- ROUTERS
 # ============================================================
 
-app.include_router(chat.router,      prefix="/chat",      tags=["Chat"])
-app.include_router(policy.router,    prefix="/policy",    tags=["Policy"])
-app.include_router(dashboard.router, prefix="/dashboard", tags=["Dashboard"])
-app.include_router(claims.router,    prefix="/claims",    tags=["Claims"])
-app.include_router(hitl.router,      prefix="/hitl",      tags=["Human in the Loop"])
+signed_in  = [Depends(current_user)]
+admin_only = [Depends(require_admin)]
+
+app.include_router(chat.router,      prefix="/chat",      tags=["Chat"],              dependencies=signed_in)
+app.include_router(policy.router,    prefix="/policy",    tags=["Policy"],            dependencies=signed_in)
+app.include_router(dashboard.router, prefix="/dashboard", tags=["Dashboard"],         dependencies=admin_only)
+app.include_router(claims.router,    prefix="/claims",    tags=["Claims"],            dependencies=signed_in)
+app.include_router(hitl.router,      prefix="/hitl",      tags=["Human in the Loop"], dependencies=admin_only)
 
 # ============================================================
 # SECTION 5 -- HEALTH CHECK ENDPOINTS
