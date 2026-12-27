@@ -5,6 +5,11 @@ Single source of truth for all status and type values.
 from enum import Enum
 
 
+class UserRole(str, Enum):
+    user  = "user"
+    admin = "admin"
+
+
 class SessionStatus(str, Enum):
     active  = "active"
     closed  = "closed"

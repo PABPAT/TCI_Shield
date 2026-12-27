@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from backend.core.enums import PolicyStatus
 from backend.db.tables import Base, Buyer, Customer, Policy, ReviewApplication
 
-CUSTOMER = {"customer_id": "CUST-0001", "email": "owner@example.com", "business_name": "SoundFinance Ltd"}
+CUSTOMER = {"customer_id": "CUST-0001", "user_id": "108234561234567890123", "business_name": "SoundFinance Ltd"}
 
 POLICY = {
     "policy_id":           "POL-2026-0001",
@@ -94,3 +94,15 @@ def test_a_policy_has_at_most_one_review(db):
 
     with pytest.raises(IntegrityError):
         db.execute(insert(ReviewApplication).values(application_id="APP-2", **review))
+
+
+def test_no_table_stores_an_email_address():
+    """Users are identified by Google account ID only; no personal identifier is stored."""
+    email_columns = [
+        f"{table.name}.{column.name}"
+        for table in Base.metadata.tables.values()
+        for column in table.columns
+        if "email" in column.name
+    ]
+
+    assert email_columns == []
