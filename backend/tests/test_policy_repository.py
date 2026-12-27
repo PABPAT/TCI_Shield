@@ -40,7 +40,7 @@ def _policy(customer_id):
 
 
 def _issue(db_session, *covered):
-    customer = get_or_add_customer(db_session, Customer(email="o@example.com", business_name="SoundFinance Ltd"))
+    customer = get_or_add_customer(db_session, Customer(user_id="108234561234567890123", business_name="SoundFinance Ltd"))
     return add_policy_with_buyers(db_session, _policy(customer.customer_id), list(covered))
 
 

@@ -1,7 +1,7 @@
 """
 Customer repository tests.
 
-One business applying twice from the same signed-in email must reuse
+One business applying twice from the same Google account must reuse
 its customer record instead of creating a duplicate.
 """
 
@@ -16,8 +16,11 @@ from backend.db.repositories.customers import get_or_add_customer
 from backend.db.tables import Customer, IdCounter
 
 
-def _customer(email="owner@example.com", business_name="SoundFinance Ltd"):
-    return Customer(email=email, business_name=business_name, country="United Kingdom")
+USER_ID = "108234561234567890123"
+
+
+def _customer(user_id=USER_ID, business_name="SoundFinance Ltd"):
+    return Customer(user_id=user_id, business_name=business_name, country="United Kingdom")
 
 
 def _count_customers(db_session):
@@ -30,7 +33,7 @@ def test_new_customer_gets_an_id(db_session):
     assert customer.customer_id == "CUST-0001"
 
 
-def test_same_email_and_business_reuses_the_customer(db_session):
+def test_same_account_and_business_reuses_the_customer(db_session):
     first = get_or_add_customer(db_session, _customer())
 
     second = get_or_add_customer(db_session, _customer())
@@ -46,17 +49,15 @@ def test_reuse_does_not_create_a_second_row(db_session):
     assert _count_customers(db_session) == 1
 
 
-def test_match_ignores_case_and_surrounding_spaces(db_session):
+def test_business_name_match_ignores_case_and_surrounding_spaces(db_session):
     first = get_or_add_customer(db_session, _customer())
 
-    second = get_or_add_customer(
-        db_session, _customer(email=" Owner@Example.com ", business_name="soundfinance ltd ")
-    )
+    second = get_or_add_customer(db_session, _customer(business_name=" soundfinance ltd "))
 
     assert second.customer_id == first.customer_id
 
 
-def test_different_business_same_email_is_a_new_customer(db_session):
+def test_different_business_same_account_is_a_new_customer(db_session):
     first = get_or_add_customer(db_session, _customer())
 
     second = get_or_add_customer(db_session, _customer(business_name="Other Ltd"))
@@ -64,10 +65,10 @@ def test_different_business_same_email_is_a_new_customer(db_session):
     assert second.customer_id != first.customer_id
 
 
-def test_same_business_different_email_is_a_new_customer(db_session):
+def test_same_business_different_account_is_a_new_customer(db_session):
     first = get_or_add_customer(db_session, _customer())
 
-    second = get_or_add_customer(db_session, _customer(email="someone@else.com"))
+    second = get_or_add_customer(db_session, _customer(user_id="999999999999999999999"))
 
     assert second.customer_id != first.customer_id
 
@@ -80,22 +81,22 @@ def test_caller_can_still_undo_the_write(db_session):
     assert _count_customers(db_session) == 0
 
 
-def test_database_rejects_a_duplicate_that_differs_only_in_case(db):
+def test_database_rejects_a_business_name_differing_only_in_case(db):
     db.execute(insert(Customer).values(
-        customer_id="CUST-0001", email="owner@example.com", business_name="SoundFinance Ltd"))
+        customer_id="CUST-0001", user_id=USER_ID, business_name="SoundFinance Ltd"))
 
     with pytest.raises(IntegrityError):
         db.execute(insert(Customer).values(
-            customer_id="CUST-0002", email="OWNER@example.com", business_name="SOUNDFINANCE LTD"))
+            customer_id="CUST-0002", user_id=USER_ID, business_name="SOUNDFINANCE LTD"))
 
 
 def test_concurrent_applications_create_one_customer(db_engine):
     """Each worker commits in its own transaction, like simultaneous API requests."""
-    email = "race@example.com"
+    racing_user = "race-account-000000001"
 
     def apply_once(_):
         with Session(db_engine) as session, session.begin():
-            return get_or_add_customer(session, _customer(email=email)).customer_id
+            return get_or_add_customer(session, _customer(user_id=racing_user)).customer_id
 
     try:
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -104,5 +105,5 @@ def test_concurrent_applications_create_one_customer(db_engine):
         assert len(customer_ids) == 1
     finally:
         with Session(db_engine) as session, session.begin():
-            session.execute(delete(Customer).where(Customer.email == email))
+            session.execute(delete(Customer).where(Customer.user_id == racing_user))
             session.execute(delete(IdCounter).where(IdCounter.series == "CUST"))

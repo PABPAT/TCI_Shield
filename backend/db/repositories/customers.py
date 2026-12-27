@@ -1,7 +1,7 @@
 """
-Customers: one record per (signed-in email, business name).
+Customers: one record per (Google account ID, business name).
 
-A business that applies again from the same email gets its existing
+A business that applies again from the same account gets its existing
 customer record back, so its policies stay together.
 """
 
@@ -21,10 +21,9 @@ class CustomerRepository:
 
     def get_or_add(self, customer: Customer) -> Customer:
         """Return the matching customer, or save this one with a new ID. Never commits."""
-        customer.email = customer.email.strip().lower()
         customer.business_name = customer.business_name.strip()
 
-        find = partial(self._find, customer.email, customer.business_name)
+        find = partial(self._find, customer.user_id, customer.business_name)
         existing = find()
         if existing:
             return existing
@@ -32,9 +31,9 @@ class CustomerRepository:
         customer.customer_id = IdCounterRepository(self._session).next_customer_id()
         return add_unless_raced(self._session, customer, find)
 
-    def _find(self, email: str, business_name: str) -> Customer | None:
+    def _find(self, user_id: str, business_name: str) -> Customer | None:
         query = select(Customer).where(
-            func.lower(Customer.email) == email,
+            Customer.user_id == user_id,
             func.lower(Customer.business_name) == business_name.lower(),
         )
         return self._session.scalars(query).first()

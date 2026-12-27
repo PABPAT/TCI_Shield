@@ -35,6 +35,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from backend.core.enums import ClaimStatus, PolicyStatus, ReviewStatus, SessionStatus
 
 Money = Numeric(18, 2)
+# Google account ID (OpenID "sub"). Users are identified by this only -- no email is stored.
+UserId = String(255)
 
 
 class Base(DeclarativeBase):
@@ -75,7 +77,7 @@ class Customer(Base):
     __tablename__ = "customers"
 
     customer_id:     Mapped[str]            = mapped_column(String(20), primary_key=True)
-    email:           Mapped[str]            = mapped_column(String(320), index=True)
+    user_id:         Mapped[str]            = mapped_column(UserId, index=True)
     business_name:   Mapped[str]            = mapped_column(String(200))
     registration_no: Mapped[str | None]     = mapped_column(String(50))
     industry:        Mapped[str | None]     = mapped_column(String(200))
@@ -86,11 +88,11 @@ class Customer(Base):
     updated_at:      Mapped[datetime]       = _make_updated_at_column()
 
 
-# One customer per signed-in email + business name, ignoring case.
+# One customer per Google account + business name (name ignoring case).
 # Enforced here, not only in code, so simultaneous applications can't duplicate it.
 Index(
-    "uq_customers_email_business_name",
-    func.lower(Customer.email),
+    "uq_customers_user_id_business_name",
+    Customer.user_id,
     func.lower(Customer.business_name),
     unique=True,
 )
@@ -177,7 +179,7 @@ class ReviewApplication(Base):
     risk_tier:            Mapped[str]             = mapped_column(String(20))
     trigger_reasons:      Mapped[list[str]]       = mapped_column(JSONB)
     application_snapshot: Mapped[dict[str, Any]]  = mapped_column(JSONB)
-    reviewer_email:       Mapped[str | None]      = mapped_column(String(320))
+    reviewer_id:          Mapped[str | None]      = mapped_column(UserId)
     justification:        Mapped[str | None]      = mapped_column(Text)
     override_tier:        Mapped[str | None]      = mapped_column(String(20))
     created_at:           Mapped[datetime]        = _make_created_at_column()
@@ -189,7 +191,7 @@ class ChatSession(Base):
     __tablename__ = "chat_sessions"
 
     session_id:  Mapped[str]             = mapped_column(String(64), primary_key=True)
-    owner_email: Mapped[str]             = mapped_column(String(320), index=True)
+    user_id:     Mapped[str]             = mapped_column(UserId, index=True)
     status:      Mapped[SessionStatus]   = mapped_column(_make_status_type(SessionStatus), index=True)
     state:       Mapped[dict[str, Any]]  = mapped_column(JSONB)
     created_at:  Mapped[datetime]        = _make_created_at_column()
@@ -202,10 +204,10 @@ class ChatSession(Base):
 # ============================================================
 
 class UsageQuota(Base):
-    """Per-user daily usage, e.g. ('a@b.com', 2026-12-14, 'applications') -> 2."""
+    """Per-user daily usage, e.g. ('108234561234567890123', 2026-12-14, 'applications') -> 2."""
     __tablename__ = "usage_quotas"
 
-    email:      Mapped[str]  = mapped_column(String(320), primary_key=True)
+    user_id:    Mapped[str]  = mapped_column(UserId, primary_key=True)
     usage_date: Mapped[date] = mapped_column(Date, primary_key=True)
     kind:       Mapped[str]  = mapped_column(String(30), primary_key=True)
     count:      Mapped[int]  = mapped_column(Integer, default=0)
